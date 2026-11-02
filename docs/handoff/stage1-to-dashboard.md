@@ -20,7 +20,7 @@ Take the finished **stage 1** program (50 Hz Raw files -> 1-second Summary files
 ## State of the data (facts learned, not in the repo docs)
 
 - Loggers: Hub (15 channels), Tower_Top (3), Tower_Bot (2, data folder is `Tower_Bottom`), Nacelle (12 from program 009; 15 before 2021-08-24). Share: `M:\0373-03\Logger_Data` (programs in `Logger_Programs`).
-- Two file formats: headerless Raw files (2020 to 2025, clock fixed UTC-4, `-7999` = missing) and TOA5 files from 2024-09 onward (5-minute files in the Logger root, `NAN` = missing, timestamps believed UTC). The UTC belief is inferred from a file's write time and is **not yet confirmed by the owner** (ADR 0003). A Nacelle 2026 TOA5 file was not found.
+- Two file formats: headerless Raw files (2020 to 2025, clock fixed UTC-4, `-7999` = missing) and TOA5 files from 2024-09 onward (5-minute files in the Logger root, `NAN` = missing, timestamps believed UTC). The UTC belief is inferred from a file's write time and is **not yet confirmed by the owner** (ADR 0003). A Nacelle 2026 TOA5 file (`nacelle_data_2026_11_02_1550.csv`) was found later: its 12 header channels match program 009 (all mV), and its name (15:50) against its write time (16:02 UTC) again fits UTC timestamps.
 - Hub channels B1_Root_Flap, B1_Mid_Flap, B3_Root_Flap are always missing, B2_Mid_Flap and B3_Mid_Flap mostly missing (expect health flags, not bugs).
 - Values are raw (mV/V or mV), no calibration. Bands in config: A 0.10-0.30 Hz and B 0.30-0.40 Hz on tower bend channels, 0.10-0.35 Hz on Hub Rot_Az. Rated rotor rpm range and which bend channel is fore-aft are unknown.
 - The default clipping threshold (7900) is an implementer's choice, not a measured ADC limit; the programs read at +-5000 mV, so the real saturation level is probably lower. Ask the owner.
@@ -30,7 +30,7 @@ Take the finished **stage 1** program (50 Hz Raw files -> 1-second Summary files
 
 - **#10 (open):** the real one-week Tower_Bot review and the 90-day run were not performed. Timing seen: copying 126 files (140 MB) took 14 s, condensing them locally about 10 s. Parallel workers gave no gain on a local copy; share latency was not measured under the final code.
 - **Stage 2:** the PI push. Needs PI server name, tag naming pattern, AF SDK availability on the run host, and archive coverage for backdated data (see the research note; its AVEVA claims came from search excerpts and need rechecking on the live pages).
-- Scheduling of periodic runs, a Nacelle real-file check, and cross-Logger charts (the comparison page is a table).
+- Scheduling of periodic runs, and cross-Logger charts (the comparison page is a table).
 
 ## Gotchas
 
@@ -42,7 +42,7 @@ Take the finished **stage 1** program (50 Hz Raw files -> 1-second Summary files
 ## Open questions for the owner (ask before building)
 
 1. Which platform and dashboard, and does it read Parquet/files, a database, or PI?
-2. Are TOA5 timestamps UTC (confirm), and is the Nacelle channel list right?
+2. Are TOA5 timestamps UTC (confirm)?
 3. How often should the periodic run happen, and on which host?
 4. Which Summary columns and which alarms or thresholds matter on the dashboard (none are defined)?
 
