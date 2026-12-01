@@ -29,7 +29,9 @@ which are not written to PI.
       servers (PI System Explorer > Connections shows it).
 - [ ] A **service account**, e.g. `EOLIEN\svc-simutech`, with:
   - "Log on as a batch job" on the server;
-  - read access to `\\192.168.80.28\Donnees_Script_Projet\0373-03\Logger_Data`;
+  - read access to the Logger data `0373-03\Logger_Data`: NTFS read on its local folder if
+    the script server hosts the `Donnees_Script_Projet` share, else read on
+    `\\192.168.80.28\Donnees_Script_Projet\0373-03\Logger_Data`;
   - a PI mapping to an identity that can read and write the Simutech tags. Today the tags
     give `PIWorld: A(r,w)`, so any account can write them; a dedicated identity
     (e.g. "Simutech Writers") with write access, and PIWorld read only, is safer.
@@ -50,8 +52,7 @@ cd C:\Nergica\Simutech\repo\deploy
 .\install.ps1 -ServiceAccount EOLIEN\svc-simutech
 ```
 
-The first run stops after copying `config.json` to `C:\Nergica\Simutech\config.json`. Edit it (next
-section), then run the same command again. It then:
+It then:
 
 1. locks `C:\Nergica\Simutech` down: Administrators and SYSTEM full control, the service
    account read everywhere and modify only in `output\` and `logs\`, nothing inherited from
@@ -61,13 +62,16 @@ section), then run the same command again. It then:
    signed by the Python Software Foundation);
 3. creates `C:\Nergica\Simutech\venv` if missing and installs the versions pinned in
    `deploy\requirements.lock`, then this package;
-4. checks that the AF SDK loads and `serveur-pi` answers;
-5. asks for the service account's password and registers the task **"Simutech PI push"**,
+4. writes `C:\Nergica\Simutech\config.json` if it does not exist yet (section 3) and prints
+   the four Logger folders it uses; it stops if one of them is not found;
+5. checks that the AF SDK loads and `serveur-pi` answers;
+6. asks for the service account's password and registers the task **"Simutech PI push"**,
    **disabled**, so it never runs next to another copy before cutover.
 
-Options: `-Root E:\Simutech` (another folder), `-EveryMinutes 5`, `-Enable` (register
-enabled), `-PythonInstaller <path to python-3.13.14-amd64.exe>` (no download),
-`-Wheelhouse <folder>` (no internet, see below).
+Options: `-Root E:\Simutech` (another folder), `-DataRoot <folder holding 0373-03\Logger_Data>`
+(Logger data elsewhere), `-EveryMinutes 5`, `-Enable` (register enabled),
+`-PythonInstaller <path to python-3.13.14-amd64.exe>` (no download), `-Wheelhouse <folder>`
+(no internet, see below).
 
 ### Without internet on the server
 
@@ -85,17 +89,24 @@ Copy `wheelhouse\` and `python-3.13.14-amd64.exe` (from python.org) to the serve
 
 ## 3. Server `config.json`
 
-`C:\Nergica\Simutech\config.json` starts as a copy of the repository's `config.json`. Change:
+The installer writes `C:\Nergica\Simutech\config.json` from the repository's `config.json`
+(`deploy\server_config.py`), changing only:
 
 | Key | Server value | Why |
 |---|---|---|
-| each Logger's `folder` | `//192.168.80.28/Donnees_Script_Projet/0373-03/Logger_Data/<Hub, Nacelle, Tower_Top or Tower_Bottom>` | the service account has no `M:` drive; the installer refuses `M:/` paths |
+| each Logger's `folder` | `<data root>/0373-03/Logger_Data/<Hub, Nacelle, Tower_Top or Tower_Bottom>` | the service account has no `M:` drive |
 | `output_folder` | `C:/Nergica/Simutech/output` | local disk, not OneDrive or the share |
-| `listing_cache_hours` | `0` | list the folders every run (about 5 s each); with 24 new files stay invisible for a day |
-| `settle_seconds` (add, top level) | `60` | a Raw file written in the last minute waits for the next run |
-| `report_days` (add, top level) | `30` | the quality report reads only the last 30 days, so runs do not slow down over time |
+| `listing_cache_hours` | `0` | list the folders every run (about 5 s each over the network, less locally); with 24 new files stay invisible for a day |
+| `settle_seconds` | `60` | a Raw file written in the last minute waits for the next run |
+| `report_days` | `30` | the quality report reads only the last 30 days, so runs do not slow down over time |
 
-Leave `pi_server`, `pi_start` and the `pi_tags` as they are. `pi_start` only matters for a
+The data root (the folder that `M:` maps) is, in order: `-DataRoot` if given; the **local
+path** of the `Donnees_Script_Projet` share if the script server hosts it (local disk, no
+network); else the share itself, `\\192.168.80.28\Donnees_Script_Projet`.
+
+The file is never overwritten afterwards, so later edits stay. To regenerate it (e.g. after a
+config change in the repository), delete it and run `install.ps1` again. `pi_server`,
+`pi_start`, `af_root` and the `pi_tags` are copied unchanged; `pi_start` only matters for a
 Logger with no PI checkpoint yet.
 
 ## 4. Cutover from the development PC
@@ -167,7 +178,8 @@ scripts: the private Python is what keeps the two apart.
 
 | Symptom | Likely cause |
 |---|---|
-| `FileNotFoundError` / access denied on `//192.168.80.28/…` | the service account lacks read on the share |
+| Install stops with "Logger folders not found" | wrong data root: pass `-DataRoot <folder holding 0373-03\Logger_Data>` |
+| `FileNotFoundError` / access denied on a Logger folder | the service account lacks read on the Logger data (NTFS locally, or the share) |
 | `PI server 'serveur-pi' is not known on this machine` | PI AF Client not installed, or `serveur-pi` missing from its known servers |
 | `PI rejected N of M values` | the service account's PI identity cannot write the tags |
 | `pi_tags names unknown Channel` | a `pi_tags` entry does not match a Channel name in the config |

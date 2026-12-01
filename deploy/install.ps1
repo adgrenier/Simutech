@@ -9,6 +9,9 @@ Self-contained under -Root, so other Pythons on the server (Anaconda included) a
     pinned in requirements.lock.
   - Inherited PYTHONPATH / PYTHONHOME / pip user settings are ignored, here and in run.ps1.
 
+The server config.json is written once (server_config.py): Logger folders on the local path of
+the Donnees_Script_Projet share when this server hosts it (else the share, or -DataRoot).
+
 -Root is locked down: Administrators and SYSTEM full control, the service account read
 (write only in output\ and logs\), no inherited rights, so other users cannot change the code
 the task runs.
@@ -27,6 +30,7 @@ param(
     [string]$PythonVersion = "3.13.14",
     [string]$PythonInstaller = "",  # local python-<version>-amd64.exe; else downloaded from python.org
     [string]$Wheelhouse = "",       # folder of downloaded wheels (incl. setuptools) for a server without internet
+    [string]$DataRoot = "",         # folder holding 0373-03\Logger_Data; default: see step 4
     [int]$EveryMinutes = 10,
     [switch]$Enable
 )
@@ -81,14 +85,20 @@ if ($LASTEXITCODE) { throw "installing requirements.lock failed" }
 if ($LASTEXITCODE) { throw "installing simutech failed" }
 Copy-Item "$PSScriptRoot\run.ps1" "$Root\run.ps1" -Force
 
-# 4. Config: never overwritten; must use UNC paths (the service account has no M: drive)
+# 4. Config: written once from the repository's (never overwritten; delete it to regenerate).
+#    Logger data: local path of the Donnees_Script_Projet share if this server hosts it, else the
+#    share itself (the service account has no M: drive).
 $config = "$Root\config.json"
 if (-not (Test-Path $config)) {
-    Copy-Item "$Repo\config.json" $config
-    throw "Copied config.json to $config. Edit it as in docs/deploy-service.md, then run install.ps1 again."
+    if (-not $DataRoot) {
+        $share = Get-SmbShare -Name "Donnees_Script_Projet" -ErrorAction SilentlyContinue
+        $DataRoot = if ($share) { $share.Path } else { "\\192.168.80.28\Donnees_Script_Projet" }
+    }
+    & $venvPy "$PSScriptRoot\server_config.py" "$Repo\config.json" $config $DataRoot "$Root\output"
+    if ($LASTEXITCODE) { throw "server config not written; pass -DataRoot <folder holding 0373-03\Logger_Data>" }
 }
-if (Select-String -Path $config -Pattern '"[A-Za-z]:/0373' -Quiet) {
-    throw "$config still uses a mapped drive letter; use //192.168.80.28/Donnees_Script_Projet/... paths."
+if (Select-String -Path $config -Pattern '"M:/' -Quiet) {
+    throw "$config still uses the M: drive, which the service account does not have."
 }
 
 # 5. AF SDK and PI server reachable (read only, as the installing account)
