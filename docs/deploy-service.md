@@ -200,6 +200,12 @@ scripts: the private Python is what keeps the two apart.
 | `pi_tags names unknown Channel` | a `pi_tags` entry does not match a Channel name in the config |
 | No new values, exit 0 | `listing_cache_hours` not 0, or the Loggers stopped writing (check `Simutech_*_LastScan` / `Status` in AF) |
 | Task never starts | task disabled, wrong password, or "Log on as a batch job" missing |
+| Log shows "skipped: a previous run is still going" every 10 min | a run is stuck; stop it as below |
+| pip: "fichier utilisé par un autre processus" during install | a run was still going; `install.ps1` now stops it first (older copy: stop it as below) |
+
+**Stopping a run by hand.** `Stop-ScheduledTask` only ends PowerShell; also end the program:
+`Get-Process | Where-Object { $_.Path -like "C:\Nergica\Simutech\*" } | Stop-Process -Force`.
+Stopping mid-run is safe: progress is saved per batch and per day, and the next run goes on.
 
 ## Open items (not done by the installer)
 

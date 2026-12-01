@@ -115,7 +115,13 @@ if (-not (Test-Path $python)) {
     }
 }
 
-# 3. venv (only if missing), pinned dependencies, then this package
+# 3. venv (only if missing), pinned dependencies, then this package. On an upgrade, stop the task
+#    and any run still going first (stopping a task leaves its Python processes alive), or pip
+#    cannot replace files in use
+if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+}
+Get-Process | Where-Object { $_.Path -like "$Root\*" } | Stop-Process -Force
 $venvPy = "$Root\venv\Scripts\python.exe"
 if (-not (Test-Path $venvPy)) { & $python -m venv "$Root\venv"; if ($LASTEXITCODE) { throw "venv creation failed" } }
 & $venvPy -m pip install --disable-pip-version-check -r "$PSScriptRoot\requirements.lock" @offline

@@ -21,6 +21,12 @@ foreach ($v in "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONNET_RUNTIME",
 }
 $env:PYTHONNOUSERSITE = "1"
 $env:PYTHONIOENCODING = "utf-8"
+
+# One run at a time: a run whose task was stopped or timed out leaves its Python processes alive
+if (Get-Process | Where-Object { $_.Path -like "$Root\*" }) {
+    "==== $(Get-Date -Format s) skipped: a previous run is still going" | Out-File -FilePath $log -Append -Encoding ascii
+    exit 0
+}
 "==== $(Get-Date -Format s) start" | Out-File -FilePath $log -Append -Encoding ascii
 # cmd does the redirection: Windows PowerShell 5.1 turns a native program's stderr into errors
 cmd /c "`"$exe`" --config `"$config`" >> `"$log`" 2>&1"
