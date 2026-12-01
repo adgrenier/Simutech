@@ -58,8 +58,11 @@ It then:
    account read everywhere and modify only in `output\` and `logs\`, nothing inherited from
    `C:\` (where ordinary users can create and change files), so nobody else can alter the
    code the task runs;
-2. installs Python 3.13.14 to `C:\Nergica\Simutech\python313` if missing (installer checked to be
-   signed by the Python Software Foundation);
+2. puts a private Python 3.13 in `C:\Nergica\Simutech\python313` if missing: a **copy** of a
+   python.org Python 3.13 already on the server (without its site-packages), else a fresh
+   install of 3.13.14 there. Either way `python.exe` (or the installer) must be signed by the
+   Python Software Foundation. The python.org installer cannot add a second 3.13 next to an
+   existing one, hence the copy;
 3. creates `C:\Nergica\Simutech\venv` if missing and installs the versions pinned in
    `deploy\requirements.lock`, then this package;
 4. writes `C:\Nergica\Simutech\config.json` if it does not exist yet (section 3) and prints
@@ -70,8 +73,12 @@ It then:
 
 Options: `-Root E:\Simutech` (another folder), `-DataRoot <folder holding 0373-03\Logger_Data>`
 (Logger data elsewhere), `-EveryMinutes 5`, `-Enable` (register enabled),
+`-PythonSource <python.exe of an installed Python 3.13>` (copy that one),
 `-PythonInstaller <path to python-3.13.14-amd64.exe>` (no download), `-Wheelhouse <folder>`
 (no internet, see below).
+
+The repository must be in its own folder (`C:\Nergica\Simutech\repo`), not in
+`C:\Nergica\Simutech` itself; the installer refuses that.
 
 ### Without internet on the server
 
@@ -154,16 +161,18 @@ expect band RMS to settle during the first `band_window_seconds` (10 s).
   again (keeps the task's enabled state only if you pass `-Enable`; otherwise re-enable it).
   `config.json`, `output\`, `logs\` are kept.
 - **Rollback**: `git checkout <previous tag or commit>`, run `install.ps1` again.
-- **Uninstall**: `Unregister-ScheduledTask "Simutech PI push"`, delete `C:\Nergica\Simutech`, and
-  remove "Python 3.13.14 (64-bit)" in Apps if nothing else uses it.
+- **Uninstall**: `Unregister-ScheduledTask "Simutech PI push"` and delete `C:\Nergica\Simutech`.
+  Only if the installer installed Python (rather than copying an existing one), also remove
+  "Python 3.13.14 (64-bit)" in Apps, provided nothing else uses it.
 
 ## Containment (other Pythons, Anaconda)
 
-The install touches nothing outside `C:\Nergica\Simutech` except the scheduled task and the Python
-entry in Apps:
+The install touches nothing outside `C:\Nergica\Simutech` except the scheduled task (and, only
+when Python had to be installed rather than copied, its entry in Apps):
 
 - Python goes to `C:\Nergica\Simutech\python313` with no PATH change, no `py` launcher and no `.py`
-  file association; `python`, `py` and `conda` on the server resolve exactly as before.
+  file association; `python`, `py` and `conda` on the server resolve exactly as before. When an
+  existing Python 3.13 is copied, the original is only read, never changed.
 - Packages are installed only into `C:\Nergica\Simutech\venv`; `PIP_REQUIRE_VIRTUALENV=1` makes pip
   refuse any other target, and user site-packages are disabled.
 - `install.ps1` and `run.ps1` clear `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP` and pip user
@@ -178,6 +187,8 @@ scripts: the private Python is what keeps the two apart.
 
 | Symptom | Likely cause |
 |---|---|
+| Install stops with "The repository is in C:\Nergica\Simutech itself" | clone it to `C:\Nergica\Simutech\repo` instead (delete the misplaced copy first) |
+| Install stops with "The Python installer put nothing in …" | a Python 3.13 is installed but not registered; pass its `python.exe` with `-PythonSource` |
 | Install stops with "Logger folders not found" | wrong data root: pass `-DataRoot <folder holding 0373-03\Logger_Data>` |
 | `FileNotFoundError` / access denied on a Logger folder | the service account lacks read on the Logger data (NTFS locally, or the share) |
 | `PI server 'serveur-pi' is not known on this machine` | PI AF Client not installed, or `serveur-pi` missing from its known servers |

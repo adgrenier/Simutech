@@ -29,6 +29,7 @@ param(
     [string]$Root = "C:\Nergica\Simutech",
     [string]$PythonVersion = "3.13.14",
     [string]$PythonInstaller = "",  # local python-<version>-amd64.exe; else downloaded from python.org
+    [string]$PythonSource = "",     # python.exe of an installed python.org Python 3.13 to copy; default: see step 2
     [string]$Wheelhouse = "",       # folder of downloaded wheels (incl. setuptools) for a server without internet
     [string]$DataRoot = "",         # folder holding 0373-03\Logger_Data; default: see step 4
     [int]$EveryMinutes = 10,
@@ -37,6 +38,10 @@ param(
 $ErrorActionPreference = "Stop"
 $TaskName = "Simutech PI push"
 $Repo = (Resolve-Path "$PSScriptRoot\..").Path
+if ($Repo.TrimEnd("\") -ieq [IO.Path]::GetFullPath($Root).TrimEnd("\")) {
+    throw "The repository is in $Root itself, where config.json, venv and output go. Clone it to $Root\repo."
+}
+$ProgressPreference = "SilentlyContinue"  # the Windows PowerShell 5.1 progress bar slows downloads a lot
 foreach ($v in "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PIP_USER", "PIP_TARGET", "PIP_PREFIX") {
     Remove-Item "Env:$v" -ErrorAction SilentlyContinue
 }
@@ -53,8 +58,33 @@ icacls $Root /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(C
 if ($LASTEXITCODE) { throw "setting rights on $Root failed (is $ServiceAccount a valid account?)" }
 foreach ($d in "$Root\output", "$Root\logs") { icacls $d /grant "${ServiceAccount}:(OI)(CI)M" | Out-Null }
 
-# 2. Private Python, only if missing
+# 2. Private Python in <Root>\python313, only if missing. If a python.org Python 3.13 is already
+#    installed (-PythonSource, else the one registered for 3.13), it is copied there without its
+#    site-packages: the python.org installer cannot add a second 3.13, and a copy keeps working
+#    whatever happens to the original or its folder rights. Otherwise it is installed there.
 $python = "$Root\python313\python.exe"
+if (-not $PythonSource -and -not (Test-Path $python)) {
+    foreach ($hive in "HKLM:", "HKCU:") {
+        $ip = Get-ItemProperty "$hive\SOFTWARE\Python\PythonCore\3.13\InstallPath" -ErrorAction SilentlyContinue
+        if ($ip -and $ip.ExecutablePath -and (Test-Path $ip.ExecutablePath) -and $ip.ExecutablePath -notmatch "WindowsApps") {
+            $PythonSource = $ip.ExecutablePath
+            break
+        }
+    }
+}
+if ($PythonSource -and -not (Test-Path $python)) {
+    $src = Split-Path (Resolve-Path $PythonSource).Path
+    if ((Test-Path "$src\conda-meta") -or $src -match "conda") { throw "$PythonSource is a conda Python; pass a python.org one." }
+    $sig = Get-AuthenticodeSignature $PythonSource
+    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Python Software Foundation") {
+        throw "$PythonSource is not signed by the Python Software Foundation ($($sig.Status))."
+    }
+    $ver = & $PythonSource -I -c "import sys; print('%d.%d' % sys.version_info[:2])"
+    if ($ver -ne "3.13") { throw "$PythonSource is Python $ver; 3.13 is needed." }
+    robocopy $src "$Root\python313" /E /XD site-packages __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying $src to $Root\python313 failed (robocopy $LASTEXITCODE)" }
+    Write-Host "Python 3.13 copied from $src to $Root\python313"
+}
 if (-not (Test-Path $python)) {
     if (-not $PythonInstaller) {
         $PythonInstaller = "$env:TEMP\python-$PythonVersion-amd64.exe"
@@ -72,7 +102,7 @@ if (-not (Test-Path $python)) {
         "Include_doc=0", "Include_test=0", "Include_tcltk=0", "Include_pip=1")
     if ($p.ExitCode -ne 0) { throw "Python installer exited with $($p.ExitCode)." }
     if (-not (Test-Path $python)) {
-        throw "Python $PythonVersion seems installed elsewhere already (the installer only offers Modify). Pick another -PythonVersion."
+        throw "The Python installer put nothing in $Root\python313: a Python 3.13 is probably installed already. Pass its python.exe with -PythonSource."
     }
 }
 
