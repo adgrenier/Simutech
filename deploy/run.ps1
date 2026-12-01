@@ -5,7 +5,7 @@ program's exit code (0 OK, 1 a Raw file failed or PI rejected values).
 Registered by install.ps1 as the scheduled task "Simutech PI push".
 #>
 param(
-    [string]$Root = "D:\Simutech",
+    [string]$Root = "C:\Nergica\Simutech",
     [int]$KeepLogDays = 90
 )
 $ErrorActionPreference = "Stop"

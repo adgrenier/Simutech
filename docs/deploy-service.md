@@ -38,26 +38,29 @@ which are not written to PI.
 - [ ] `git` on the server, or copy the repository folder there.
 
 Python does not need to be installed beforehand: the installer puts a private copy in
-`D:\Simutech\python313` if it is missing (see Containment).
+`C:\Nergica\Simutech\python313` if it is missing (see Containment).
 
 ## 2. Install
 
 In an **elevated** Windows PowerShell on the server:
 
 ```powershell
-git clone https://github.com/adgrenier/Simutech.git C:\Deploy\Simutech
-cd C:\Deploy\Simutech\deploy
+git clone https://github.com/adgrenier/Simutech.git C:\Nergica\Simutech\repo
+cd C:\Nergica\Simutech\repo\deploy
 .\install.ps1 -ServiceAccount EOLIEN\svc-simutech
 ```
 
-The first run stops after copying `config.json` to `D:\Simutech\config.json`. Edit it (next
+The first run stops after copying `config.json` to `C:\Nergica\Simutech\config.json`. Edit it (next
 section), then run the same command again. It then:
 
-1. installs Python 3.13.14 to `D:\Simutech\python313` if missing (installer checked to be
+1. locks `C:\Nergica\Simutech` down: Administrators and SYSTEM full control, the service
+   account read everywhere and modify only in `output\` and `logs\`, nothing inherited from
+   `C:\` (where ordinary users can create and change files), so nobody else can alter the
+   code the task runs;
+2. installs Python 3.13.14 to `C:\Nergica\Simutech\python313` if missing (installer checked to be
    signed by the Python Software Foundation);
-2. creates `D:\Simutech\venv` if missing and installs the versions pinned in
+3. creates `C:\Nergica\Simutech\venv` if missing and installs the versions pinned in
    `deploy\requirements.lock`, then this package;
-3. gives the service account read on `D:\Simutech` and modify on `output\` and `logs\`;
 4. checks that the AF SDK loads and `serveur-pi` answers;
 5. asks for the service account's password and registers the task **"Simutech PI push"**,
    **disabled**, so it never runs next to another copy before cutover.
@@ -77,17 +80,17 @@ py -3.13 -m pip download -r deploy\requirements.lock setuptools -d wheelhouse --
 Copy `wheelhouse\` and `python-3.13.14-amd64.exe` (from python.org) to the server, then:
 
 ```powershell
-.\install.ps1 -ServiceAccount EOLIEN\svc-simutech -Wheelhouse C:\Deploy\wheelhouse -PythonInstaller C:\Deploy\python-3.13.14-amd64.exe
+.\install.ps1 -ServiceAccount EOLIEN\svc-simutech -Wheelhouse C:\Nergica\wheelhouse -PythonInstaller C:\Nergica\python-3.13.14-amd64.exe
 ```
 
 ## 3. Server `config.json`
 
-`D:\Simutech\config.json` starts as a copy of the repository's `config.json`. Change:
+`C:\Nergica\Simutech\config.json` starts as a copy of the repository's `config.json`. Change:
 
 | Key | Server value | Why |
 |---|---|---|
 | each Logger's `folder` | `//192.168.80.28/Donnees_Script_Projet/0373-03/Logger_Data/<Hub, Nacelle, Tower_Top or Tower_Bottom>` | the service account has no `M:` drive; the installer refuses `M:/` paths |
-| `output_folder` | `D:/Simutech/output` | local disk, not OneDrive or the share |
+| `output_folder` | `C:/Nergica/Simutech/output` | local disk, not OneDrive or the share |
 | `listing_cache_hours` | `0` | list the folders every run (about 5 s each); with 24 new files stay invisible for a day |
 | `settle_seconds` (add, top level) | `60` | a Raw file written in the last minute waits for the next run |
 | `report_days` (add, top level) | `30` | the quality report reads only the last 30 days, so runs do not slow down over time |
@@ -99,7 +102,7 @@ Logger with no PI checkpoint yet.
 
 1. Make sure nothing runs on the PC any more (no `simutech.pi_push` in progress).
 2. Copy each Logger folder of the PC's `output\summaries\` (Hub, Nacelle, Tower_Top,
-   Tower_Bot) to `D:\Simutech\output\`. They hold the condense checkpoint, the PI checkpoint
+   Tower_Bot) to `C:\Nergica\Simutech\output\`. They hold the condense checkpoint, the PI checkpoint
    (`pi_checkpoint.json`, last second sent) and the band filter state, so the server goes on
    where the PC stopped: no gap, no filter restart. `listing.json` may be left out.
 3. Start the task and watch the first run:
@@ -107,7 +110,7 @@ Logger with no PI checkpoint yet.
    ```powershell
    Enable-ScheduledTask "Simutech PI push"
    Start-ScheduledTask "Simutech PI push"
-   Get-Content D:\Simutech\logs\simutech_$(Get-Date -Format yyyy-MM).log -Tail 30 -Wait
+   Get-Content C:\Nergica\Simutech\logs\simutech_$(Get-Date -Format yyyy-MM).log -Tail 30 -Wait
    ```
 
    A good run ends with one line per Logger, `N values written, last second …`, then
@@ -121,7 +124,7 @@ expect band RMS to settle during the first `band_window_seconds` (10 s).
 - Task Scheduler > "Simutech PI push": **Last Run Result 0x0**, next run within 10 minutes.
 - PI System Explorer > `…\Simutech\Hub\Simutech_1HZ` > `Rot_Az_X` and its `ac_rms`, `std`,
   `band_A_rms`: values up to about 15 minutes ago.
-- `D:\Simutech\output\<Logger>\<Logger>_report.html`: data health of the last 30 days.
+- `C:\Nergica\Simutech\output\<Logger>\<Logger>_report.html`: data health of the last 30 days.
 
 ## 6. Monitoring
 
@@ -136,21 +139,21 @@ expect band RMS to settle during the first `band_window_seconds` (10 s).
 
 ## 7. Upgrade, rollback, uninstall
 
-- **Upgrade**: `git pull` in `C:\Deploy\Simutech`, then `.\install.ps1 -ServiceAccount …`
+- **Upgrade**: `git pull` in `C:\Nergica\Simutech\repo`, then `.\install.ps1 -ServiceAccount …`
   again (keeps the task's enabled state only if you pass `-Enable`; otherwise re-enable it).
   `config.json`, `output\`, `logs\` are kept.
 - **Rollback**: `git checkout <previous tag or commit>`, run `install.ps1` again.
-- **Uninstall**: `Unregister-ScheduledTask "Simutech PI push"`, delete `D:\Simutech`, and
+- **Uninstall**: `Unregister-ScheduledTask "Simutech PI push"`, delete `C:\Nergica\Simutech`, and
   remove "Python 3.13.14 (64-bit)" in Apps if nothing else uses it.
 
 ## Containment (other Pythons, Anaconda)
 
-The install touches nothing outside `D:\Simutech` except the scheduled task and the Python
+The install touches nothing outside `C:\Nergica\Simutech` except the scheduled task and the Python
 entry in Apps:
 
-- Python goes to `D:\Simutech\python313` with no PATH change, no `py` launcher and no `.py`
+- Python goes to `C:\Nergica\Simutech\python313` with no PATH change, no `py` launcher and no `.py`
   file association; `python`, `py` and `conda` on the server resolve exactly as before.
-- Packages are installed only into `D:\Simutech\venv`; `PIP_REQUIRE_VIRTUALENV=1` makes pip
+- Packages are installed only into `C:\Nergica\Simutech\venv`; `PIP_REQUIRE_VIRTUALENV=1` makes pip
   refuse any other target, and user site-packages are disabled.
 - `install.ps1` and `run.ps1` clear `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP` and pip user
   settings for their own process, so an Anaconda (or other) environment set on the account
@@ -178,6 +181,8 @@ scripts: the private Python is what keeps the two apart.
 - Tighten tag security (PIWorld currently has write).
 - Tag `SNEEC.WEC001/WNAC.CR6.1.Simutech_Nacelle` (AF `simutechDownSample`) is not written; its
   purpose is unknown.
-- New bands or channels need their tags and AF attributes created first:
-  `simutech-pi-push --config D:\Simutech\config.json --create-tags --dry-run`, then without
-  `--dry-run` (tags), and the AF child attributes in PI System Explorer.
+- New bands or channels need their tags and AF attributes created first, by an account that
+  may create PI points and edit the AF database:
+  `C:\Nergica\Simutech\venv\Scripts\simutech-pi-push.exe --config C:\Nergica\Simutech\config.json --create-tags --dry-run`
+  lists the missing tags and AF child attributes (under `af_root`); run it again without
+  `--dry-run` to create them.

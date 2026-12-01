@@ -120,7 +120,8 @@ python -m simutech.pi_push --config config.json                           # cond
 
 Each Logger's `pi_tags` maps a Channel to its existing 1 s tag on `pi_server`, which gets the
 `mean`; `<tag>.ac_rms`, `<tag>.std` and `<tag>.band_<name>_rms` get the other statistics (created
-by `--create-tags` with the mean tag's attributes and security). Seconds with no valid sample
+by `--create-tags` with the mean tag's attributes and security, and added to AF as child attributes
+of the attribute that references the mean tag under `af_root`). Seconds with no valid sample
 are not written. Writes use Replace, unbuffered, so PI errors stop the run. Only seconds from
 `pi_start` (UTC) on are pushed; `<output_folder>/<Logger>/pi_checkpoint.json` keeps the last second
 sent, and each run re-sends the 10 minutes before it. Details in `src/simutech/pi_push.py`.

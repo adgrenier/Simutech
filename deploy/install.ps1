@@ -9,7 +9,12 @@ Self-contained under -Root, so other Pythons on the server (Anaconda included) a
     pinned in requirements.lock.
   - Inherited PYTHONPATH / PYTHONHOME / pip user settings are ignored, here and in run.ps1.
 
-Run in an elevated Windows PowerShell from the repository's deploy folder:
+-Root is locked down: Administrators and SYSTEM full control, the service account read
+(write only in output\ and logs\), no inherited rights, so other users cannot change the code
+the task runs.
+
+Run in an elevated Windows PowerShell from the repository's deploy folder, e.g. with the
+repository cloned to C:\Nergica\Simutech\repo:
 
     .\install.ps1 -ServiceAccount EOLIEN\svc-simutech
 
@@ -18,7 +23,7 @@ See docs/deploy-service.md.
 #>
 param(
     [Parameter(Mandatory = $true)] [string]$ServiceAccount,
-    [string]$Root = "D:\Simutech",
+    [string]$Root = "C:\Nergica\Simutech",
     [string]$PythonVersion = "3.13.14",
     [string]$PythonInstaller = "",  # local python-<version>-amd64.exe; else downloaded from python.org
     [string]$Wheelhouse = "",       # folder of downloaded wheels (incl. setuptools) for a server without internet
@@ -36,8 +41,13 @@ $env:PIP_REQUIRE_VIRTUALENV = "1"  # pip refuses to install outside a virtual en
 $offline = @()
 if ($Wheelhouse) { $offline = @("--no-index", "--find-links", $Wheelhouse) }
 
-# 1. Folders; the service account reads everything and writes only output\ and logs\
+# 1. Folders and rights (SIDs, so a French Windows works too): Administrators and SYSTEM full,
+#    the service account read everywhere and modify in output\ and logs\, nothing inherited
+#    from C:\ (where ordinary users may write)
 foreach ($d in @($Root, "$Root\output", "$Root\logs")) { New-Item -ItemType Directory -Force $d | Out-Null }
+icacls $Root /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "${ServiceAccount}:(OI)(CI)RX" | Out-Null
+if ($LASTEXITCODE) { throw "setting rights on $Root failed (is $ServiceAccount a valid account?)" }
+foreach ($d in "$Root\output", "$Root\logs") { icacls $d /grant "${ServiceAccount}:(OI)(CI)M" | Out-Null }
 
 # 2. Private Python, only if missing
 $python = "$Root\python313\python.exe"
@@ -70,8 +80,6 @@ if ($LASTEXITCODE) { throw "installing requirements.lock failed" }
 & $venvPy -m pip install --disable-pip-version-check --no-deps --force-reinstall $Repo @offline
 if ($LASTEXITCODE) { throw "installing simutech failed" }
 Copy-Item "$PSScriptRoot\run.ps1" "$Root\run.ps1" -Force
-icacls $Root /grant "${ServiceAccount}:(OI)(CI)RX" | Out-Null
-foreach ($d in "$Root\output", "$Root\logs") { icacls $d /grant "${ServiceAccount}:(OI)(CI)M" | Out-Null }
 
 # 4. Config: never overwritten; must use UNC paths (the service account has no M: drive)
 $config = "$Root\config.json"

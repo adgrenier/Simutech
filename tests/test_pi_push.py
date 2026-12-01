@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simutech.pi_push import REPUSH_SECONDS, derived_tags, push, tag_map
+from simutech.pi_push import REPUSH_SECONDS, af_tag, derived_tags, push, tag_map
 
 
 def make(tmp_path):
@@ -36,6 +36,12 @@ def test_tag_names_derive_from_the_mean_tag(tmp_path):
         "mean": "WEC/Bend", "ac_rms": "WEC/Bend.ac_rms", "std": "WEC/Bend.std",
         "band_A_rms": "WEC/Bend.band_A_rms"}}
     assert derived_tags(make(tmp_path), ["Tower_Bot"])["WEC/Bend.std"] == ("WEC/Bend", "std")
+
+
+def test_af_config_string_names_its_tag():
+    tag = "SNEEC.WEC001/WNAC.CR6.1.Simutech.Hub.Rot_Az_Z"
+    assert af_tag(rf"\\serveur-pi?04027d06-d3e8-4cf7-8acf-5a7d710e8c61\{tag}?7049") == tag
+    assert af_tag(rf"\\serveur-pi\{tag}.band_A_rms") == tag + ".band_A_rms"
 
 
 def test_unknown_channel_in_pi_tags_is_an_error(tmp_path):

@@ -19,8 +19,11 @@ Run (condenses each Logger from `pi_start`'s day, then pushes):
     python -m simutech.pi_push --config config.json [--logger NAME ...] [--dry-run]
     python -m simutech.pi_push --config config.json --create-tags [--dry-run]
 
-`--dry-run` writes nothing to PI: it lists each tag with its value count (push) or the
-derived tags that do not exist yet (`--create-tags`). Needs pythonnet and the AF SDK.
+`--create-tags` creates the missing derived tags (attributes and security copied from the mean
+tag) and, when the config has `af_root` (an AF element path), adds them to AF as child
+attributes of the attribute that references the mean tag (see `add_af_attributes`).
+`--dry-run` writes nothing to PI or AF: it lists each tag with its value count (push) or what
+`--create-tags` would create. Needs pythonnet and the AF SDK.
 """
 from __future__ import annotations
 
@@ -166,6 +169,50 @@ class PIWriter:
             raise RuntimeError(f"PI rejected {errors.Errors.Count} of {values.Count} values: {sample}")
 
 
+def add_af_attributes(config: dict, loggers: list[str], dry_run: bool = False, progress=None) -> int:
+    """Add each derived tag to AF as a child attribute, named after its Summary column, of the
+    attribute that references its mean tag anywhere under the `af_root` element (e.g.
+    Simutech_1HZ|Rot_Az_X|band_A_rms). Existing ones are left alone; one check-in at the end.
+    Returns how many were added (with `dry_run`: are missing, and nothing changes)."""
+    import clr  # pythonnet
+    clr.AddReference(str(AFSDK_DLL))
+    from OSIsoft.AF import AFObject
+    from System import Single
+    root = AFObject.FindObject(config["af_root"])
+    if root is None:
+        raise ValueError(f"af_root {config['af_root']!r} not found in AF")
+    by_tag, stack = {}, [root]
+    while stack:
+        el = stack.pop()
+        stack.extend(el.Elements)
+        for a in el.Attributes:
+            if a.DataReferencePlugIn is not None and a.DataReferencePlugIn.Name == "PI Point":
+                by_tag[af_tag(a.ConfigString).lower()] = a
+    n = 0
+    for tag, (mean, col) in derived_tags(config, loggers).items():
+        parent = by_tag.get(mean.lower())
+        if parent is None:
+            raise ValueError(f"no AF attribute under af_root references mean tag {mean}")
+        if parent.Attributes[col] is not None:
+            continue
+        n += 1
+        if progress:
+            progress(f"{'would add' if dry_run else 'adding'} {parent.GetPath()}|{col} -> {tag}")
+        if not dry_run:
+            child = parent.Attributes.Add(col)
+            child.Type = clr.GetClrType(Single)
+            child.DataReferencePlugIn = root.PISystem.DataReferencePlugIns["PI Point"]
+            child.ConfigString = rf"\\{config['pi_server']}\{tag}"
+    if n and not dry_run:
+        root.Database.CheckIn()
+    return n
+
+
+def af_tag(config_string: str) -> str:
+    r"""PI tag of a PI Point data reference config string, `\\server[?id]\tag[?id]`."""
+    return config_string.split("\\")[-1].split("?")[0]
+
+
 def derived_tags(config: dict, loggers: list[str]) -> dict[str, tuple[str, str]]:
     """{derived tag: (mean tag it is modelled on, Summary column)} for the Loggers."""
     return {tag: (cols["mean"], col)
@@ -192,6 +239,9 @@ def main(argv=None) -> int:
             if not args.dry_run:
                 pi.create(tag, like, f"1 Second simutech {col}")
         print(f"{len(missing)} derived tags {'missing' if args.dry_run else 'created'}", flush=True)
+        if config.get("af_root"):
+            n = add_af_attributes(config, loggers, args.dry_run, progress=lambda m: print(m, flush=True))
+            print(f"{n} AF attributes {'missing' if args.dry_run else 'added'}", flush=True)
         return 0
 
     write = None if args.dry_run else PIWriter(config["pi_server"])
