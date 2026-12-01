@@ -1,0 +1,83 @@
+"""PI push tests: Summary files in, events handed to a fake writer out. No PI server needed."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from simutech.pi_push import REPUSH_SECONDS, derived_tags, push, tag_map
+
+
+def make(tmp_path):
+    cfg = {"output_folder": str(tmp_path / "out"), "pi_start": "2026-11-30T10:00:00",
+           "loggers": {"Tower_Bot": {
+               "channels": [{"name": "Bend", "unit": "mV/V", "bands": [{"name": "A", "low_hz": 0.1, "high_hz": 0.3}]},
+                            {"name": "Unmapped", "unit": "mV/V"}],
+               "pi_tags": {"_comment": "ignored", "Bend": "WEC/Bend"}}}}
+    return cfg
+
+
+def write_day(tmp_path, seconds, std=1.0):
+    ts = pd.to_datetime(seconds)
+    rows = pd.DataFrame({"timestamp_utc": np.repeat(ts, 2), "channel": ["Bend", "Unmapped"] * len(ts),
+                         "mean": 1.0, "ac_rms": 2.0, "std": std, "band_A_rms": 3.0})
+    path = tmp_path / "out" / "Tower_Bot" / f"Tower_Bot_{ts[0].date()}.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows.to_parquet(path)
+
+
+def collect():
+    sent = []
+    return sent, lambda ev: sent.append(ev.copy())
+
+
+def test_tag_names_derive_from_the_mean_tag(tmp_path):
+    assert tag_map(make(tmp_path), "Tower_Bot") == {"Bend": {
+        "mean": "WEC/Bend", "ac_rms": "WEC/Bend.ac_rms", "std": "WEC/Bend.std",
+        "band_A_rms": "WEC/Bend.band_A_rms"}}
+    assert derived_tags(make(tmp_path), ["Tower_Bot"])["WEC/Bend.std"] == ("WEC/Bend", "std")
+
+
+def test_unknown_channel_in_pi_tags_is_an_error(tmp_path):
+    cfg = make(tmp_path)
+    cfg["loggers"]["Tower_Bot"]["pi_tags"]["Typo"] = "WEC/Typo"
+    with pytest.raises(ValueError, match="Typo"):
+        tag_map(cfg, "Tower_Bot")
+
+
+def test_push_from_pi_start_skips_nan_and_unmapped_then_checkpoints(tmp_path):
+    cfg = make(tmp_path)
+    write_day(tmp_path, ["2026-11-29 12:00:00"])  # day before pi_start: never read
+    write_day(tmp_path, ["2026-11-30 09:59:59", "2026-11-30 10:00:00", "2026-11-30 10:00:01"],
+              std=[0.5, 0.5, np.nan, np.nan, 0.7, 0.7])
+    sent, write = collect()
+    r = push(cfg, "Tower_Bot", write)
+    ev = pd.concat(sent)
+    assert set(ev.timestamp_utc.astype(str)) == {"2026-11-30 10:00:00", "2026-11-30 10:00:01"}
+    assert not ev.tag.str.contains("Unmapped").any()
+    assert r["per_tag"] == {"WEC/Bend": 2, "WEC/Bend.ac_rms": 2, "WEC/Bend.band_A_rms": 2, "WEC/Bend.std": 1}
+    ckpt = json.loads((tmp_path / "out" / "Tower_Bot" / "pi_checkpoint.json").read_text())
+    assert ckpt == {"last_pushed_utc": "2026-11-30 10:00:01"}
+
+
+def test_next_run_resends_only_the_repush_window_and_new_seconds(tmp_path):
+    cfg = make(tmp_path)
+    old = pd.Timestamp("2026-11-30 10:00:00")
+    write_day(tmp_path, [str(old)])
+    push(cfg, "Tower_Bot", collect()[1])
+    late = old + pd.Timedelta(seconds=REPUSH_SECONDS + 5)
+    write_day(tmp_path, [str(old), str(late)])
+    sent, write = collect()
+    push(cfg, "Tower_Bot", write)
+    assert set(pd.concat(sent).timestamp_utc) == {old, late}  # old is inside the re-send window
+    sent, write = collect()
+    push(cfg, "Tower_Bot", write)
+    assert set(pd.concat(sent).timestamp_utc) == {late}  # old is now older than the window
+
+
+def test_dry_run_counts_but_writes_no_checkpoint(tmp_path):
+    cfg = make(tmp_path)
+    write_day(tmp_path, ["2026-11-30 10:00:00"])
+    r = push(cfg, "Tower_Bot", None)
+    assert r["events"] == 4
+    assert not (tmp_path / "out" / "Tower_Bot" / "pi_checkpoint.json").exists()

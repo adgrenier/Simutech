@@ -113,8 +113,8 @@ def condense(config, raw_folder, logger: str, start_date=None, refresh_listing: 
     over unchanged files changes nothing.
 
     `start_date` (or `start_date` in the config), e.g. "2026-03-10", ignores Raw files
-    and seconds before that UTC day. A Raw file modified less than the Logger's
-    `settle_seconds` ago (default 0) or whose last row is incomplete is still being
+    and seconds before that UTC day. A Raw file modified less than `settle_seconds` ago
+    (per Logger, else top level, default 0) or whose last row is incomplete is still being
     written: it is returned in `result.pending` and retried on the next run. A file that
     cannot be parsed goes in `result.failed` and the run continues.
 
@@ -141,7 +141,7 @@ def condense(config, raw_folder, logger: str, start_date=None, refresh_listing: 
     toa5_offset = pd.Timedelta(hours=cfg.get("toa5_clock_offset_hours", DEFAULT_TOA5_OFFSET_HOURS))
     patterns = cfg["file_pattern"]
     pattern = [p.lower() for p in ([patterns] if isinstance(patterns, str) else patterns)]
-    settle = float(cfg.get("settle_seconds", 0))
+    settle = float(cfg.get("settle_seconds", config.get("settle_seconds", 0)))
     start = start_date if start_date is not None else config.get("start_date")
     start = pd.Timestamp(start) if start is not None else None
 
@@ -252,7 +252,8 @@ def condense(config, raw_folder, logger: str, start_date=None, refresh_listing: 
                     if old.name != new_band_file:
                         old.unlink(missing_ok=True)
     result.summary_files = sorted(summary_files)
-    result.report = build_report_data(logger, out_dir, checkpoint, result.skipped)
+    result.report = build_report_data(logger, out_dir, checkpoint, result.skipped,
+                                      cfg.get("report_days", config.get("report_days")))
     result.report_file = write_report(result.report, out_dir / f"{logger}_report.html")
     return result
 

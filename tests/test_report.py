@@ -31,6 +31,16 @@ def test_daily_trends_per_statistic(tmp_path):
     assert result.report["logger"] == "Tower_Bot"
 
 
+def test_report_days_keeps_only_the_newest_days(tmp_path):
+    raw, cfg = make_config(tmp_path)
+    cfg["report_days"] = 2
+    for day, v in (("10", 1.0), ("11", 2.0), ("12", 3.0)):
+        write_raw(raw, f"tow_bot_2026_03_{day}_0800.csv", pd.Timestamp(f"2026-03-{day} 08:00:00"), [[v, 0.0]] * 50)
+    report = condense(cfg, raw, "Tower_Bot").report
+    assert sorted(report["channels"]["Bend_00"]["daily"]) == ["2026-03-11", "2026-03-12"]
+    assert report["n_samples"] == 100  # the 2026-03-10 Raw file is outside the window
+
+
 def test_share_of_full_seconds_and_missing_share_per_channel(tmp_path):
     # 4 seconds: 0 full; 1 has 25 of 50 samples of A missing; 2 entirely missing
     # for A (no Summary); 3 full.

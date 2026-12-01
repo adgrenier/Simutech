@@ -18,7 +18,9 @@ documented in the docstring of `src/simutech/condense.py`.
 
 Each run also writes a self-contained quality report, `<output_folder>/<Logger>/<Logger>_report.html`
 (daily trends, full-second share, -7999 share, stuck and clipping counts, skipped files). Its
-data is returned as `result.report` and documented in `src/simutech/report.py`. The -7999 share is
+data is returned as `result.report` and documented in `src/simutech/report.py`. With `report_days`
+(per Logger or top level) it covers only the newest that many UTC days, so periodic runs do not
+re-read every Summary file. The -7999 share is
 per Channel, from sample counts kept in `report_samples.json` (per Raw file and Channel, written
 with each batch); it stays within 0..100 % and `counts_consistent` is false if the counts do not
 cover the Summary files (for instance after deleting that file).
@@ -56,7 +58,7 @@ Runs are incremental and idempotent. `<output_folder>/<Logger>/checkpoint.json` 
 Raw files already condensed (name, size, modification time); later runs only process new or
 changed files and merge their Summaries into the daily files, so a rerun changes nothing.
 Optional settings: `start_date` (config top level, or `condense(..., start_date=...)`) ignores
-earlier Raw files and seconds; per-Logger `settle_seconds` (default 0) treats a Raw file
+earlier Raw files and seconds; `settle_seconds` (per Logger or top level, default 0) treats a Raw file
 modified more recently than that, or with an incomplete last row, as still being written
 (`result.pending`, retried next run). A file that cannot be parsed goes in `result.failed`
 and the run continues. `result.summary` holds the end-of-run counts. Moving `start_date`
@@ -105,6 +107,29 @@ health and daily-mean trend side by side, linking to each Logger's own report. I
 returned by `simutech.compare.compare(...).data` and documented in `src/simutech/compare.py`.
 Like `python -m simutech` it covers the last 90 days by default (`--start-date YYYY-MM-DD`, or
 `start_date` in the config, to change it) and prints one progress line per Raw file.
+
+## Push to PI (stage 2)
+
+```
+pip install -e ".[pi]"                                                 # pythonnet; the AF SDK must be installed
+python -m simutech.pi_push --config config.json --create-tags --dry-run   # list derived tags still missing
+python -m simutech.pi_push --config config.json --create-tags             # create them
+python -m simutech.pi_push --config config.json --dry-run                 # list tags and value counts, write nothing
+python -m simutech.pi_push --config config.json                           # condense from pi_start, then write
+```
+
+Each Logger's `pi_tags` maps a Channel to its existing 1 s tag on `pi_server`, which gets the
+`mean`; `<tag>.ac_rms`, `<tag>.std` and `<tag>.band_<name>_rms` get the other statistics (created
+by `--create-tags` with the mean tag's attributes and security). Seconds with no valid sample
+are not written. Writes use Replace, unbuffered, so PI errors stop the run. Only seconds from
+`pi_start` (UTC) on are pushed; `<output_folder>/<Logger>/pi_checkpoint.json` keeps the last second
+sent, and each run re-sends the 10 minutes before it. Details in `src/simutech/pi_push.py`.
+
+Installed, `simutech-pi-push` replaces `python -m simutech.pi_push` (and `simutech` replaces
+`python -m simutech`). Running it every 10 minutes on a script server, self-contained (own
+Python and venv, nothing shared with Anaconda or other Pythons): `deploy/install.ps1` and
+`docs/deploy-service.md`. Dependency versions are pinned in `deploy/requirements.lock`
+(pandas 3 is not supported yet).
 
 ## Tests
 

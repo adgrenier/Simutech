@@ -1,0 +1,102 @@
+<#
+Installs or upgrades Simutech on the script server and registers the scheduled task
+"Simutech PI push" (every -EveryMinutes, as -ServiceAccount, DISABLED unless -Enable).
+
+Self-contained under -Root, so other Pythons on the server (Anaconda included) are not touched:
+  - Python is installed to <Root>\python313 only if missing: no PATH change, no py launcher,
+    no .py file association. The installer must be signed by the Python Software Foundation.
+  - Packages go only into <Root>\venv (pip is told to refuse anything else), at the versions
+    pinned in requirements.lock.
+  - Inherited PYTHONPATH / PYTHONHOME / pip user settings are ignored, here and in run.ps1.
+
+Run in an elevated Windows PowerShell from the repository's deploy folder:
+
+    .\install.ps1 -ServiceAccount EOLIEN\svc-simutech
+
+Upgrade: git pull, then run it again; config.json, output\ and logs\ are kept.
+See docs/deploy-service.md.
+#>
+param(
+    [Parameter(Mandatory = $true)] [string]$ServiceAccount,
+    [string]$Root = "D:\Simutech",
+    [string]$PythonVersion = "3.13.14",
+    [string]$PythonInstaller = "",  # local python-<version>-amd64.exe; else downloaded from python.org
+    [string]$Wheelhouse = "",       # folder of downloaded wheels (incl. setuptools) for a server without internet
+    [int]$EveryMinutes = 10,
+    [switch]$Enable
+)
+$ErrorActionPreference = "Stop"
+$TaskName = "Simutech PI push"
+$Repo = (Resolve-Path "$PSScriptRoot\..").Path
+foreach ($v in "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PIP_USER", "PIP_TARGET", "PIP_PREFIX") {
+    Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+}
+$env:PYTHONNOUSERSITE = "1"
+$env:PIP_REQUIRE_VIRTUALENV = "1"  # pip refuses to install outside a virtual environment
+$offline = @()
+if ($Wheelhouse) { $offline = @("--no-index", "--find-links", $Wheelhouse) }
+
+# 1. Folders; the service account reads everything and writes only output\ and logs\
+foreach ($d in @($Root, "$Root\output", "$Root\logs")) { New-Item -ItemType Directory -Force $d | Out-Null }
+
+# 2. Private Python, only if missing
+$python = "$Root\python313\python.exe"
+if (-not (Test-Path $python)) {
+    if (-not $PythonInstaller) {
+        $PythonInstaller = "$env:TEMP\python-$PythonVersion-amd64.exe"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-amd64.exe" `
+            -OutFile $PythonInstaller -UseBasicParsing
+    }
+    $sig = Get-AuthenticodeSignature $PythonInstaller
+    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Python Software Foundation") {
+        throw "$PythonInstaller is not signed by the Python Software Foundation ($($sig.Status))."
+    }
+    $p = Start-Process $PythonInstaller -Wait -PassThru -ArgumentList @(
+        "/quiet", "InstallAllUsers=1", "TargetDir=`"$Root\python313`"", "PrependPath=0", "AppendPath=0",
+        "Include_launcher=0", "InstallLauncherAllUsers=0", "AssociateFiles=0", "Shortcuts=0",
+        "Include_doc=0", "Include_test=0", "Include_tcltk=0", "Include_pip=1")
+    if ($p.ExitCode -ne 0) { throw "Python installer exited with $($p.ExitCode)." }
+    if (-not (Test-Path $python)) {
+        throw "Python $PythonVersion seems installed elsewhere already (the installer only offers Modify). Pick another -PythonVersion."
+    }
+}
+
+# 3. venv (only if missing), pinned dependencies, then this package
+$venvPy = "$Root\venv\Scripts\python.exe"
+if (-not (Test-Path $venvPy)) { & $python -m venv "$Root\venv"; if ($LASTEXITCODE) { throw "venv creation failed" } }
+& $venvPy -m pip install --disable-pip-version-check -r "$PSScriptRoot\requirements.lock" @offline
+if ($LASTEXITCODE) { throw "installing requirements.lock failed" }
+& $venvPy -m pip install --disable-pip-version-check --no-deps --force-reinstall $Repo @offline
+if ($LASTEXITCODE) { throw "installing simutech failed" }
+Copy-Item "$PSScriptRoot\run.ps1" "$Root\run.ps1" -Force
+icacls $Root /grant "${ServiceAccount}:(OI)(CI)RX" | Out-Null
+foreach ($d in "$Root\output", "$Root\logs") { icacls $d /grant "${ServiceAccount}:(OI)(CI)M" | Out-Null }
+
+# 4. Config: never overwritten; must use UNC paths (the service account has no M: drive)
+$config = "$Root\config.json"
+if (-not (Test-Path $config)) {
+    Copy-Item "$Repo\config.json" $config
+    throw "Copied config.json to $config. Edit it as in docs/deploy-service.md, then run install.ps1 again."
+}
+if (Select-String -Path $config -Pattern '"[A-Za-z]:/0373' -Quiet) {
+    throw "$config still uses a mapped drive letter; use //192.168.80.28/Donnees_Script_Projet/... paths."
+}
+
+# 5. AF SDK and PI server reachable (read only, as the installing account)
+& $venvPy -c "import json,sys; from simutech.pi_push import PIWriter; c=json.load(open(sys.argv[1],encoding='utf-8')); PIWriter(c['pi_server']); print('PI server', c['pi_server'], 'reachable')" $config
+if ($LASTEXITCODE) { throw "PI check failed: is PI AF Client installed with the PI server in its known servers?" }
+
+# 6. Scheduled task, first start 2 minutes past midnight, then every $EveryMinutes
+$cred = Get-Credential -UserName $ServiceAccount -Message "Password of $ServiceAccount (runs the task)"
+$action = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$Root\run.ps1`" -Root `"$Root`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(2) `
+    -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
+    -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Limited -Force | Out-Null
+# Disabled by default so the server never runs alongside another copy (e.g. a PC) before cutover
+if ($Enable) { Enable-ScheduledTask -TaskName $TaskName | Out-Null } else { Disable-ScheduledTask -TaskName $TaskName | Out-Null }
+Write-Host "Task '$TaskName' registered ($(if ($Enable) {'enabled'} else {'DISABLED: at cutover, Enable-ScheduledTask then Start-ScheduledTask'}))."

@@ -1,0 +1,183 @@
+# Deploying the Simutech PI push on a script server
+
+Every 10 minutes a scheduled task condenses the new 50 Hz Raw files of the four Loggers
+(Hub, Nacelle, Tower_Top, Tower_Bot) into 1 s Summaries and writes them to PI
+(`serveur-pi`): the mean into the existing `…Simutech.<channel>` tags, and ac_rms, std and band
+RMS into `<tag>.ac_rms`, `<tag>.std`, `<tag>.band_<name>_rms`. In AF they appear under
+`TechnoCentre\AF to Serveur-PI MDB\SNEEC\WEC001\CALC\Simutech\<Logger>\Simutech_1HZ`, the
+statistics as child attributes of each channel. Tags, AF attributes and code details:
+`src/simutech/pi_push.py` and the README.
+
+## What to expect (measured 2026-11-30)
+
+| Item | Value |
+|---|---|
+| Run interval | 10 min (first start 00:02, then :12, :22 …) |
+| Lag of PI behind real time | 5 to 17 min (5 min Raw files + 60 s settle + up to 10 min wait) |
+| One run | under 1 min: listing about 5 s per Logger, a few new files to condense, about 44 000 values to write |
+| PI write speed | about 8 000 values/s (6.3 M values per day in total) |
+| Catch-up after downtime | automatic, from the checkpoint; about 13 min of writing per day missed |
+| Disk (`output\`) | about 75 MB per day of Summary files, about 27 GB per year; logs a few MB per month |
+
+Summary files are kept: they are the only copy of min, max, n_valid, n_clipped and stuck,
+which are not written to PI.
+
+## 1. Prerequisites (ask IT)
+
+- [ ] Windows Server with Windows PowerShell 5.1 and .NET Framework 4.8.
+- [ ] **PI AF Client** (provides the AF SDK) installed, with `serveur-pi` in its known PI
+      servers (PI System Explorer > Connections shows it).
+- [ ] A **service account**, e.g. `EOLIEN\svc-simutech`, with:
+  - "Log on as a batch job" on the server;
+  - read access to `\\192.168.80.28\Donnees_Script_Projet\0373-03\Logger_Data`;
+  - a PI mapping to an identity that can read and write the Simutech tags. Today the tags
+    give `PIWorld: A(r,w)`, so any account can write them; a dedicated identity
+    (e.g. "Simutech Writers") with write access, and PIWorld read only, is safer.
+- [ ] Network from the server: TCP 5450 to `serveur-pi` (PI Data Archive), SMB 445 to
+      192.168.80.28, and HTTPS to python.org and pypi.org (or use the offline option below).
+- [ ] `git` on the server, or copy the repository folder there.
+
+Python does not need to be installed beforehand: the installer puts a private copy in
+`D:\Simutech\python313` if it is missing (see Containment).
+
+## 2. Install
+
+In an **elevated** Windows PowerShell on the server:
+
+```powershell
+git clone https://github.com/adgrenier/Simutech.git C:\Deploy\Simutech
+cd C:\Deploy\Simutech\deploy
+.\install.ps1 -ServiceAccount EOLIEN\svc-simutech
+```
+
+The first run stops after copying `config.json` to `D:\Simutech\config.json`. Edit it (next
+section), then run the same command again. It then:
+
+1. installs Python 3.13.14 to `D:\Simutech\python313` if missing (installer checked to be
+   signed by the Python Software Foundation);
+2. creates `D:\Simutech\venv` if missing and installs the versions pinned in
+   `deploy\requirements.lock`, then this package;
+3. gives the service account read on `D:\Simutech` and modify on `output\` and `logs\`;
+4. checks that the AF SDK loads and `serveur-pi` answers;
+5. asks for the service account's password and registers the task **"Simutech PI push"**,
+   **disabled**, so it never runs next to another copy before cutover.
+
+Options: `-Root E:\Simutech` (another folder), `-EveryMinutes 5`, `-Enable` (register
+enabled), `-PythonInstaller <path to python-3.13.14-amd64.exe>` (no download),
+`-Wheelhouse <folder>` (no internet, see below).
+
+### Without internet on the server
+
+On a PC with internet and Python 3.13, from the repository folder:
+
+```powershell
+py -3.13 -m pip download -r deploy\requirements.lock setuptools -d wheelhouse --only-binary=:all: --platform win_amd64 --python-version 3.13
+```
+
+Copy `wheelhouse\` and `python-3.13.14-amd64.exe` (from python.org) to the server, then:
+
+```powershell
+.\install.ps1 -ServiceAccount EOLIEN\svc-simutech -Wheelhouse C:\Deploy\wheelhouse -PythonInstaller C:\Deploy\python-3.13.14-amd64.exe
+```
+
+## 3. Server `config.json`
+
+`D:\Simutech\config.json` starts as a copy of the repository's `config.json`. Change:
+
+| Key | Server value | Why |
+|---|---|---|
+| each Logger's `folder` | `//192.168.80.28/Donnees_Script_Projet/0373-03/Logger_Data/<Hub, Nacelle, Tower_Top or Tower_Bottom>` | the service account has no `M:` drive; the installer refuses `M:/` paths |
+| `output_folder` | `D:/Simutech/output` | local disk, not OneDrive or the share |
+| `listing_cache_hours` | `0` | list the folders every run (about 5 s each); with 24 new files stay invisible for a day |
+| `settle_seconds` (add, top level) | `60` | a Raw file written in the last minute waits for the next run |
+| `report_days` (add, top level) | `30` | the quality report reads only the last 30 days, so runs do not slow down over time |
+
+Leave `pi_server`, `pi_start` and the `pi_tags` as they are. `pi_start` only matters for a
+Logger with no PI checkpoint yet.
+
+## 4. Cutover from the development PC
+
+1. Make sure nothing runs on the PC any more (no `simutech.pi_push` in progress).
+2. Copy each Logger folder of the PC's `output\summaries\` (Hub, Nacelle, Tower_Top,
+   Tower_Bot) to `D:\Simutech\output\`. They hold the condense checkpoint, the PI checkpoint
+   (`pi_checkpoint.json`, last second sent) and the band filter state, so the server goes on
+   where the PC stopped: no gap, no filter restart. `listing.json` may be left out.
+3. Start the task and watch the first run:
+
+   ```powershell
+   Enable-ScheduledTask "Simutech PI push"
+   Start-ScheduledTask "Simutech PI push"
+   Get-Content D:\Simutech\logs\simutech_$(Get-Date -Format yyyy-MM).log -Tail 30 -Wait
+   ```
+
+   A good run ends with one line per Logger, `N values written, last second …`, then
+   `==== … end, exit 0`. The first run also catches up the time since the PC's last run.
+
+If the server starts without the PC's folders, set `pi_start` to the cutover time (UTC) and
+expect band RMS to settle during the first `band_window_seconds` (10 s).
+
+## 5. Checking it works
+
+- Task Scheduler > "Simutech PI push": **Last Run Result 0x0**, next run within 10 minutes.
+- PI System Explorer > `…\Simutech\Hub\Simutech_1HZ` > `Rot_Az_X` and its `ac_rms`, `std`,
+  `band_A_rms`: values up to about 15 minutes ago.
+- `D:\Simutech\output\<Logger>\<Logger>_report.html`: data health of the last 30 days.
+
+## 6. Monitoring
+
+- **Task result**: 0x1 means a Raw file could not be read or PI rejected values; the monthly
+  log has the details. The run goes on with the other files; PI errors stop that run.
+- **Data freshness in AF (recommended)**: add an analysis like the existing `Age`/`Health`
+  ones on each `Simutech_1HZ`, for example minutes since the last value of
+  `Tow_bot_Bend_00`, and flag it above 30 min. It catches a stopped task, server, share or
+  Logger.
+- Expected gaps, not faults: Hub `B1_Root_Flap` and `B3_Root_Flap` (sensors always empty),
+  `B1/B2/B3_Mid_Flap` mostly empty; any second without valid samples has no PI value.
+
+## 7. Upgrade, rollback, uninstall
+
+- **Upgrade**: `git pull` in `C:\Deploy\Simutech`, then `.\install.ps1 -ServiceAccount …`
+  again (keeps the task's enabled state only if you pass `-Enable`; otherwise re-enable it).
+  `config.json`, `output\`, `logs\` are kept.
+- **Rollback**: `git checkout <previous tag or commit>`, run `install.ps1` again.
+- **Uninstall**: `Unregister-ScheduledTask "Simutech PI push"`, delete `D:\Simutech`, and
+  remove "Python 3.13.14 (64-bit)" in Apps if nothing else uses it.
+
+## Containment (other Pythons, Anaconda)
+
+The install touches nothing outside `D:\Simutech` except the scheduled task and the Python
+entry in Apps:
+
+- Python goes to `D:\Simutech\python313` with no PATH change, no `py` launcher and no `.py`
+  file association; `python`, `py` and `conda` on the server resolve exactly as before.
+- Packages are installed only into `D:\Simutech\venv`; `PIP_REQUIRE_VIRTUALENV=1` makes pip
+  refuse any other target, and user site-packages are disabled.
+- `install.ps1` and `run.ps1` clear `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP` and pip user
+  settings for their own process, so an Anaconda (or other) environment set on the account
+  cannot leak in, and nothing is written back to it.
+- The AF SDK is loaded from the PI client install; nothing is registered in the GAC.
+
+Do not create the venv from an Anaconda Python or `conda activate` before running the
+scripts: the private Python is what keeps the two apart.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `FileNotFoundError` / access denied on `//192.168.80.28/…` | the service account lacks read on the share |
+| `PI server 'serveur-pi' is not known on this machine` | PI AF Client not installed, or `serveur-pi` missing from its known servers |
+| `PI rejected N of M values` | the service account's PI identity cannot write the tags |
+| `pi_tags names unknown Channel` | a `pi_tags` entry does not match a Channel name in the config |
+| No new values, exit 0 | `listing_cache_hours` not 0, or the Loggers stopped writing (check `Simutech_*_LastScan` / `Status` in AF) |
+| Task never starts | task disabled, wrong password, or "Log on as a batch job" missing |
+
+## Open items (not done by the installer)
+
+- The 26 mean tags still hold the March 2026 test load (3 693 279 values before
+  2026-11-30 00:00 UTC). Deleting them needs a separate, explicit decision.
+- Tighten tag security (PIWorld currently has write).
+- Tag `SNEEC.WEC001/WNAC.CR6.1.Simutech_Nacelle` (AF `simutechDownSample`) is not written; its
+  purpose is unknown.
+- New bands or channels need their tags and AF attributes created first:
+  `simutech-pi-push --config D:\Simutech\config.json --create-tags --dry-run`, then without
+  `--dry-run` (tags), and the AF child attributes in PI System Explorer.

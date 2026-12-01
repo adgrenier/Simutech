@@ -25,26 +25,42 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
 
+_NAME_DATE = re.compile(r"(\d{4})_(\d{2})_(\d{2})")
 FULL_SECOND = 50
 SAMPLES_FILE = "report_samples.json"
 STATS = ("mean", "ac_rms", "min", "max", "std")
 _DAILY_AGG = {"mean": "mean", "ac_rms": "mean", "std": "mean", "min": "min", "max": "max"}
 
 
-def build_report_data(logger: str, out_dir: Path, checkpoint: dict, skipped: list[Path]) -> dict:
-    """Report data over every Summary file of the Logger in `out_dir`.
+def build_report_data(logger: str, out_dir: Path, checkpoint: dict, skipped: list[Path],
+                      days: int | None = None) -> dict:
+    """Report data over the Summary files of the Logger in `out_dir`: every file, or with
+    `days` only the newest `days` UTC days (counted back from the newest Summary file).
 
     The sample counts come from the sidecar written by `record_samples`, restricted to the
-    Raw files in `checkpoint`; they are cumulative across incremental runs. Duplicate seconds
-    spanning two separate runs make the -7999 share slightly pessimistic.
+    Raw files in `checkpoint` (and with `days`, to Raw files dated in the window); they are
+    cumulative across incremental runs. Duplicate seconds spanning two separate runs make the
+    -7999 share slightly pessimistic.
     """
     files = sorted(Path(out_dir).glob(f"{logger}_????-??-??.parquet"))
+    samples = _load_samples(Path(out_dir), checkpoint)
+    if days and files:
+        first = str((pd.Timestamp(files[-1].stem[-10:]) - pd.Timedelta(days=days - 1)).date())
+        files = [f for f in files if f.stem[-10:] >= first]
+        # Raw file names carry the Logger-clock date, so the window edge can be off by a day
+        samples = {k: v for k, v in samples.items() if _name_day(k) is None or _name_day(k) >= first}
     summary = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True) if files else None
-    return _report_data(logger, summary, _load_samples(Path(out_dir), checkpoint), skipped)
+    return _report_data(logger, summary, samples, skipped)
+
+
+def _name_day(key: str) -> str | None:
+    m = _NAME_DATE.search(key)
+    return f"{m[1]}-{m[2]}-{m[3]}" if m else None
 
 
 def record_samples(out_dir: Path, kept: dict[str, dict], checkpoint: dict) -> None:
