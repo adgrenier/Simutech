@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 src, dst, data_root, output = sys.argv[1:5]
-config = json.loads(Path(src).read_text(encoding="utf-8"))
+config = json.loads(Path(src).read_text(encoding="utf-8-sig"))
 root = data_root.replace("\\", "/").rstrip("/") + "/"
 for log in config["loggers"].values():
     if log["folder"].startswith("M:/"):

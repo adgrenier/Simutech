@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simutech.pi_push import REPUSH_SECONDS, af_tag, derived_tags, push, tag_map
+from simutech.pi_push import REPUSH_SECONDS, af_tag, derived_tags, push, resume, tag_map
 
 
 def make(tmp_path):
@@ -79,6 +79,21 @@ def test_next_run_resends_only_the_repush_window_and_new_seconds(tmp_path):
     sent, write = collect()
     push(cfg, "Tower_Bot", write)
     assert set(pd.concat(sent).timestamp_utc) == {late}  # old is now older than the window
+
+
+def test_pi_start_days_starts_at_midnight_n_days_back_then_only_goes_forward(tmp_path):
+    cfg = make(tmp_path)
+    cfg["pi_start_days"] = 3  # takes over from pi_start
+    now = pd.Timestamp("2026-12-05 14:30:00")
+    assert resume(cfg, "Tower_Bot", now) == (None, pd.Timestamp("2026-12-02 00:00:00"))
+    for day in ("2026-12-01", "2026-12-02", "2026-12-04"):
+        write_day(tmp_path, [f"{day} 12:00:00"])
+    sent, write = collect()
+    push(cfg, "Tower_Bot", write, now=now)
+    assert set(pd.concat(sent).timestamp_utc.dt.date.astype(str)) == {"2026-12-02", "2026-12-04"}
+    # later runs resume from the checkpoint, however far `now` has moved
+    last = pd.Timestamp("2026-12-04 12:00:00")
+    assert resume(cfg, "Tower_Bot", now + pd.Timedelta(days=30)) == (last, last - pd.Timedelta(seconds=REPUSH_SECONDS))
 
 
 def test_dry_run_counts_but_writes_no_checkpoint(tmp_path):

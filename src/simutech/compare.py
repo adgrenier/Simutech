@@ -46,7 +46,7 @@ def compare(config, loggers: list[str] | None = None, raw_folders: dict | None =
     The window is the command line's: from `start_date`, else the config's `start_date`, else
     90 days before `today` (default: today). `progress` gets one line per Raw file."""
     if not isinstance(config, dict):
-        config = json.loads(Path(config).read_text(encoding="utf-8"))
+        config = json.loads(Path(config).read_text(encoding="utf-8-sig"))
     out = Path(config["output_folder"])
     names = loggers or list(config["loggers"])
     start = window_start(config, start_date, today)

@@ -134,7 +134,7 @@ def condense(config, raw_folder, logger: str, start_date=None, refresh_listing: 
     previous checkpoint and band state in place and a rerun gives the same output as a clean run.
     """
     if not isinstance(config, dict):
-        config = json.loads(Path(config).read_text(encoding="utf-8"))
+        config = json.loads(Path(config).read_text(encoding="utf-8-sig"))
     cfg = config["loggers"][logger]
     mappings = _mappings(cfg)
     offset = pd.Timedelta(hours=cfg.get("clock_offset_hours", DEFAULT_CLOCK_OFFSET_HOURS))

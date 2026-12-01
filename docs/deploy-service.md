@@ -113,8 +113,11 @@ network); else the share itself, `\\192.168.80.28\Donnees_Script_Projet`.
 
 The file is never overwritten afterwards, so later edits stay. To regenerate it (e.g. after a
 config change in the repository), delete it and run `install.ps1` again. `pi_server`,
-`pi_start`, `af_root` and the `pi_tags` are copied unchanged; `pi_start` only matters for a
-Logger with no PI checkpoint yet.
+`pi_start_days`, `af_root` and the `pi_tags` are copied unchanged.
+
+**Start and forward-only rule.** A Logger with no PI checkpoint yet (`output\<Logger>\pi_checkpoint.json`)
+starts at midnight UTC `pi_start_days` (3) days before its first run. From then on each run goes
+on from the checkpoint only, catching up any downtime; nothing earlier is ever sent.
 
 ## 4. Cutover from the development PC
 
@@ -134,8 +137,10 @@ Logger with no PI checkpoint yet.
    A good run ends with one line per Logger, `N values written, last second …`, then
    `==== … end, exit 0`. The first run also catches up the time since the PC's last run.
 
-If the server starts without the PC's folders, set `pi_start` to the cutover time (UTC) and
-expect band RMS to settle during the first `band_window_seconds` (10 s).
+Without the PC's folders the server simply starts fresh: each Logger begins at midnight UTC
+three days back (`pi_start_days`), re-writing identical values where the PC already did, and band
+RMS settles during the first `band_window_seconds` (10 s). That first run is longer (about
+15–20 min per day of data); if it reaches the task's 1-hour limit, the next run carries on.
 
 ## 5. Checking it works
 

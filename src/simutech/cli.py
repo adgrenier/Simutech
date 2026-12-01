@@ -28,7 +28,7 @@ def main(argv=None, today: datetime.date | None = None) -> int:
     ap.add_argument("--refresh-listing", action="store_true", help="re-list the Raw folders now")
     args = ap.parse_args(argv)
 
-    config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    config = json.loads(Path(args.config).read_text(encoding="utf-8-sig"))  # -sig: Notepad may add a BOM
     loggers = args.logger or list(config["loggers"])
     if args.raw_folder and len(loggers) != 1:
         ap.error("--raw-folder needs exactly one --logger")

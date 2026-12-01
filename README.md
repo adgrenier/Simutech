@@ -115,16 +115,18 @@ pip install -e ".[pi]"                                                 # pythonn
 python -m simutech.pi_push --config config.json --create-tags --dry-run   # list derived tags still missing
 python -m simutech.pi_push --config config.json --create-tags             # create them
 python -m simutech.pi_push --config config.json --dry-run                 # list tags and value counts, write nothing
-python -m simutech.pi_push --config config.json                           # condense from pi_start, then write
+python -m simutech.pi_push --config config.json                           # condense new Raw files, then write
 ```
 
 Each Logger's `pi_tags` maps a Channel to its existing 1 s tag on `pi_server`, which gets the
 `mean`; `<tag>.ac_rms`, `<tag>.std` and `<tag>.band_<name>_rms` get the other statistics (created
 by `--create-tags` with the mean tag's attributes and security, and added to AF as child attributes
 of the attribute that references the mean tag under `af_root`). Seconds with no valid sample
-are not written. Writes use Replace, unbuffered, so PI errors stop the run. Only seconds from
-`pi_start` (UTC) on are pushed; `<output_folder>/<Logger>/pi_checkpoint.json` keeps the last second
-sent, and each run re-sends the 10 minutes before it. Details in `src/simutech/pi_push.py`.
+are not written. Writes use Replace, unbuffered, so PI errors stop the run. It only goes forward:
+`<output_folder>/<Logger>/pi_checkpoint.json` keeps the last second sent, each run goes on from
+there (re-sending the 10 minutes before it), and a Logger without that file starts at midnight UTC
+`pi_start_days` (config: 3) days before the run, or at a fixed `pi_start` if `pi_start_days` is not
+set. Details in `src/simutech/pi_push.py`.
 
 Installed, `simutech-pi-push` replaces `python -m simutech.pi_push` (and `simutech` replaces
 `python -m simutech`). Running it every 10 minutes on a script server, self-contained (own

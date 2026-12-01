@@ -141,7 +141,7 @@ if (Select-String -Path $config -Pattern '"M:/' -Quiet) {
 }
 
 # 5. AF SDK and PI server reachable (read only, as the installing account)
-& $venvPy -c "import json,sys; from simutech.pi_push import PIWriter; c=json.load(open(sys.argv[1],encoding='utf-8')); PIWriter(c['pi_server']); print('PI server', c['pi_server'], 'reachable')" $config
+& $venvPy -c "import json,sys; from simutech.pi_push import PIWriter; c=json.load(open(sys.argv[1],encoding='utf-8-sig')); PIWriter(c['pi_server']); print('PI server', c['pi_server'], 'reachable')" $config
 if ($LASTEXITCODE) { throw "PI check failed: is PI AF Client installed with the PI server in its known servers?" }
 
 # 6. Scheduled task, first start 2 minutes past midnight, then every $EveryMinutes

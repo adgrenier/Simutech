@@ -9,12 +9,14 @@ Tags, per Channel listed in the Logger's `pi_tags` (Channel -> existing PI tag):
 Channels without a `pi_tags` entry are not pushed. A second with no valid sample has no
 Summary row and so no PI event; a NaN statistic (std of one sample) is skipped too.
 
-Incremental: `<output_folder>/<Logger>/pi_checkpoint.json` holds the last UTC second pushed;
-the first run starts at `pi_start` (config, naive UTC). Each run re-sends the
-`REPUSH_SECONDS` before that second, because a second split across two Raw files is
+Forward only: `<output_folder>/<Logger>/pi_checkpoint.json` holds the last UTC second pushed,
+and each run goes on from there (catching up any downtime). A Logger without that checkpoint
+starts at midnight UTC `pi_start_days` days before the run, or at the fixed `pi_start` (naive
+UTC) if `pi_start_days` is not set; nothing earlier is ever sent. Each run re-sends the
+`REPUSH_SECONDS` before the checkpoint, because a second split across two Raw files is
 rewritten by the later file. Values are written with Replace, so re-sending is safe.
 
-Run (condenses each Logger from `pi_start`'s day, then pushes):
+Run (condenses each Logger from the day it resumes at, then pushes):
 
     python -m simutech.pi_push --config config.json [--logger NAME ...] [--dry-run]
     python -m simutech.pi_push --config config.json --create-tags [--dry-run]
@@ -75,19 +77,31 @@ def events(summary: pd.DataFrame, tags: dict, since: pd.Timestamp) -> pd.DataFra
     return pd.concat(parts, ignore_index=True).dropna(subset=["value"])
 
 
-def push(config: dict, logger: str, write=None, progress=None) -> dict:
-    """Send the Logger's Summary seconds since its PI checkpoint (else `pi_start`) through
-    `write(events)`, oldest day first, saving the checkpoint after each day. With `write`
-    None (dry run) nothing is sent and the checkpoint is left alone.
+def resume(config: dict, logger: str, now: pd.Timestamp | None = None) -> tuple:
+    """(last second pushed or None, first second to send) for the Logger: from its PI
+    checkpoint, else midnight UTC `pi_start_days` days before `now` (default: now), else
+    `pi_start`."""
+    try:
+        ckpt = Path(config["output_folder"]) / logger / CHECKPOINT
+        last = pd.Timestamp(json.loads(ckpt.read_text(encoding="utf-8"))["last_pushed_utc"])
+        return last, last - pd.Timedelta(seconds=REPUSH_SECONDS)
+    except FileNotFoundError:
+        pass
+    if config.get("pi_start_days") is not None:
+        now = pd.Timestamp.now("UTC").tz_localize(None) if now is None else now
+        return None, (now - pd.Timedelta(days=config["pi_start_days"])).floor("D")
+    return None, pd.Timestamp(config["pi_start"])
+
+
+def push(config: dict, logger: str, write=None, progress=None, now: pd.Timestamp | None = None) -> dict:
+    """Send the Logger's Summary seconds from `resume` on through `write(events)`, oldest day
+    first, saving the checkpoint after each day. With `write` None (dry run) nothing is sent
+    and the checkpoint is left alone.
     Returns {"events": n, "last": last second sent or None, "per_tag": {tag: n}}."""
     out_dir = Path(config["output_folder"]) / logger
     ckpt = out_dir / CHECKPOINT
     tags = tag_map(config, logger)
-    try:
-        last = pd.Timestamp(json.loads(ckpt.read_text(encoding="utf-8"))["last_pushed_utc"])
-        since = last - pd.Timedelta(seconds=REPUSH_SECONDS)
-    except FileNotFoundError:
-        last, since = None, pd.Timestamp(config["pi_start"])
+    last, since = resume(config, logger, now)
     per_tag: dict[str, int] = {}
     for path in sorted(out_dir.glob(f"{logger}_????-??-??.parquet")):
         if path.stem[-10:] < str(since.date()):
@@ -222,13 +236,13 @@ def derived_tags(config: dict, loggers: list[str]) -> dict[str, tuple[str, str]]
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="simutech.pi_push",
-                                 description="Condense each Logger from pi_start, then push its 1 s Summaries to PI.")
+                                 description="Condense each Logger's new Raw files, then push its 1 s Summaries to PI.")
     ap.add_argument("--config", default="config.json")
     ap.add_argument("--logger", action="append", help="Logger to run (repeatable; default: all with pi_tags)")
     ap.add_argument("--dry-run", action="store_true", help="write nothing to PI; list what would be written")
     ap.add_argument("--create-tags", action="store_true", help="create the missing derived tags, then stop")
     args = ap.parse_args(argv)
-    config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    config = json.loads(Path(args.config).read_text(encoding="utf-8-sig"))
     loggers = args.logger or [n for n, log in config["loggers"].items() if log.get("pi_tags")]
 
     if args.create_tags:
@@ -245,15 +259,16 @@ def main(argv=None) -> int:
         return 0
 
     write = None if args.dry_run else PIWriter(config["pi_server"])
-    start = str(pd.Timestamp(config["pi_start"]).date())
+    now = pd.Timestamp.now("UTC").tz_localize(None)
     failures = 0
     for i, name in enumerate(loggers, 1):
+        start = str(resume(config, name, now)[1].date())  # condense only what is still to send
         print(f"[{i}/{len(loggers)}] {name}: condensing from {start}", flush=True)
         result = condense(config, None, name, start_date=start, progress=lambda m: print("  " + m, flush=True))
         failures += len(result.failed)
         for path, err in result.failed:
             print(f"  FAILED {path}: {err}", file=sys.stderr, flush=True)
-        r = push(config, name, write, progress=lambda m: print("  " + m, flush=True))
+        r = push(config, name, write, progress=lambda m: print("  " + m, flush=True), now=now)
         print(f"[{i}/{len(loggers)}] {name}: {r['events']} values "
               f"{'to write' if write is None else 'written'}, last second {r['last']}", flush=True)
         if write is None:
