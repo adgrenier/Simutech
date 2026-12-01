@@ -86,6 +86,15 @@ if ($PythonSource -and -not (Test-Path $python)) {
     Write-Host "Python 3.13 copied from $src to $Root\python313"
 }
 if (-not (Test-Path $python)) {
+    # Never run the python.org installer over an existing 3.13: it would Modify that installation
+    # with the options below (removing its launcher, PATH entry, tcl/tk...)
+    $existing = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -like "Python 3.13*" }
+    if ($existing) {
+        throw "Python 3.13 is already installed ($(@($existing.DisplayName)[0])) but was not found to copy. Pass its python.exe with -PythonSource."
+    }
     if (-not $PythonInstaller) {
         $PythonInstaller = "$env:TEMP\python-$PythonVersion-amd64.exe"
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
