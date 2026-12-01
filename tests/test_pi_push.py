@@ -81,19 +81,33 @@ def test_next_run_resends_only_the_repush_window_and_new_seconds(tmp_path):
     assert set(pd.concat(sent).timestamp_utc) == {late}  # old is now older than the window
 
 
-def test_pi_start_days_starts_at_midnight_n_days_back_then_only_goes_forward(tmp_path):
+def test_pi_start_days_starts_n_days_before_the_first_run_then_only_goes_forward(tmp_path):
     cfg = make(tmp_path)
     cfg["pi_start_days"] = 3  # takes over from pi_start
     now = pd.Timestamp("2026-12-05 14:30:00")
-    assert resume(cfg, "Tower_Bot", now) == (None, pd.Timestamp("2026-12-02 00:00:00"))
-    for day in ("2026-12-01", "2026-12-02", "2026-12-04"):
-        write_day(tmp_path, [f"{day} 12:00:00"])
+    assert resume(cfg, "Tower_Bot", now) == (None, pd.Timestamp("2026-12-02 14:30:00"))
+    write_day(tmp_path, ["2026-12-01 12:00:00"])
+    write_day(tmp_path, ["2026-12-02 12:00:00", "2026-12-02 16:00:00"])
+    write_day(tmp_path, ["2026-12-04 12:00:00"])
     sent, write = collect()
     push(cfg, "Tower_Bot", write, now=now)
-    assert set(pd.concat(sent).timestamp_utc.dt.date.astype(str)) == {"2026-12-02", "2026-12-04"}
+    assert set(pd.concat(sent).timestamp_utc.astype(str)) == {"2026-12-02 16:00:00", "2026-12-04 12:00:00"}
     # later runs resume from the checkpoint, however far `now` has moved
     last = pd.Timestamp("2026-12-04 12:00:00")
     assert resume(cfg, "Tower_Bot", now + pd.Timedelta(days=30)) == (last, last - pd.Timedelta(seconds=REPUSH_SECONDS))
+
+
+def test_start_now_is_fixed_by_the_first_run_so_lagging_data_still_arrives(tmp_path):
+    cfg = make(tmp_path)
+    cfg["pi_start_days"] = 0  # only values from the first run on, no backlog
+    t0 = pd.Timestamp("2026-12-05 14:30:00")
+    write_day(tmp_path, ["2026-12-05 14:20:00"])  # backlog, older than the first run
+    sent, write = collect()
+    assert push(cfg, "Tower_Bot", write, now=t0)["last"] == t0 and sent == []
+    write_day(tmp_path, ["2026-12-05 14:20:00", "2026-12-05 14:31:00"])  # arrives minutes later
+    sent, write = collect()
+    push(cfg, "Tower_Bot", write, now=t0 + pd.Timedelta(minutes=10))
+    assert set(pd.concat(sent).timestamp_utc) == {pd.Timestamp("2026-12-05 14:31:00")}
 
 
 def test_dry_run_counts_but_writes_no_checkpoint(tmp_path):

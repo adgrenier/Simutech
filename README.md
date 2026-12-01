@@ -124,9 +124,9 @@ by `--create-tags` with the mean tag's attributes and security, and added to AF 
 of the attribute that references the mean tag under `af_root`). Seconds with no valid sample
 are not written. Writes use Replace, unbuffered, so PI errors stop the run. It only goes forward:
 `<output_folder>/<Logger>/pi_checkpoint.json` keeps the last second sent, each run goes on from
-there (re-sending the 10 minutes before it), and a Logger without that file starts at midnight UTC
-`pi_start_days` (config: 3) days before the run, or at a fixed `pi_start` if `pi_start_days` is not
-set. Details in `src/simutech/pi_push.py`.
+there (re-sending the 5 seconds before it), and a Logger without that file starts `pi_start_days`
+days before its first run (config: 0, only new values, no backlog), or at a fixed `pi_start` if
+`pi_start_days` is not set. Details in `src/simutech/pi_push.py`.
 
 Installed, `simutech-pi-push` replaces `python -m simutech.pi_push` (and `simutech` replaces
 `python -m simutech`). Running it every 10 minutes on a script server, self-contained (own

@@ -14,9 +14,9 @@
   "output_folder": "output/summaries",
   "listing_cache_hours": 24,
   "workers": 8,
-  "_pi_comment": "Stage 2 (python -m simutech.pi_push): pi_tags maps a Channel to its existing 1 s mean tag on pi_server (found 2026-11-30, descriptor '1 Second sampling simutech'); derived tags are <tag>.ac_rms, <tag>.std and <tag>.band_<name>_rms. pi_start_days: a Logger without a PI checkpoint (pi_checkpoint.json) starts at midnight UTC that many days before the run; after that it only goes forward from its checkpoint (no backfill). Nacelle Wind_Direction, Yaw_Position, Active_Power, Wind_Speed, Pitch_Position and Generator_Speed have no Simutech tag and are not pushed; tag SNEEC.WEC001/WNAC.CR6.1.Simutech_Nacelle is not mapped (purpose unknown).",
+  "_pi_comment": "Stage 2 (python -m simutech.pi_push): pi_tags maps a Channel to its existing 1 s mean tag on pi_server (found 2026-11-30, descriptor '1 Second sampling simutech'); derived tags are <tag>.ac_rms, <tag>.std and <tag>.band_<name>_rms. pi_start_days: a Logger without a PI checkpoint (pi_checkpoint.json) starts that many days before its first run (0: only values from that run on, no backlog); after that it only goes forward from its checkpoint. Nacelle Wind_Direction, Yaw_Position, Active_Power, Wind_Speed, Pitch_Position and Generator_Speed have no Simutech tag and are not pushed; tag SNEEC.WEC001/WNAC.CR6.1.Simutech_Nacelle is not mapped (purpose unknown).",
   "pi_server": "serveur-pi",
-  "pi_start_days": 3,
+  "pi_start_days": 0,
   "af_root": "\\\\SERVEUR-PI\\TechnoCentre\\AF to Serveur-PI MDB\\SNEEC\\WEC001\\CALC\\Simutech",
   "loggers": {
     "Hub": {

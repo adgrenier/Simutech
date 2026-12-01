@@ -116,17 +116,19 @@ config change in the repository), delete it and run `install.ps1` again. `pi_ser
 `pi_start_days`, `af_root` and the `pi_tags` are copied unchanged.
 
 **Start and forward-only rule.** A Logger with no PI checkpoint yet (`output\<Logger>\pi_checkpoint.json`)
-starts at midnight UTC `pi_start_days` (3) days before its first run. From then on each run goes
-on from the checkpoint only, catching up any downtime; nothing earlier is ever sent.
+starts `pi_start_days` days before its first run; with the configured 0 it sends **only values
+from its first run on, no backlog**. That first run records its start in the checkpoint at once,
+and from then on each run goes on from the checkpoint only, catching up any downtime of the
+server itself; nothing earlier is ever sent. All writes are then newer than what PI holds (no
+out-of-order archive edits), apart from the 5 seconds re-sent at each run.
 
-## 4. Cutover from the development PC
+## 4. Starting it
 
-1. Make sure nothing runs on the PC any more (no `simutech.pi_push` in progress).
-2. Copy each Logger folder of the PC's `output\summaries\` (Hub, Nacelle, Tower_Top,
-   Tower_Bot) to `C:\Nergica\Simutech\output\`. They hold the condense checkpoint, the PI checkpoint
-   (`pi_checkpoint.json`, last second sent) and the band filter state, so the server goes on
-   where the PC stopped: no gap, no filter restart. `listing.json` may be left out.
-3. Start the task and watch the first run:
+1. Make sure nothing runs on the development PC any more (no `simutech.pi_push` in progress).
+   Do **not** copy the PC's `output` folders: the server starts fresh and sends only new values.
+   PI keeps what the PC wrote (2026-11-30); the time between the PC's last write and the
+   server's start stays empty.
+2. Start the task and watch the first run:
 
    ```powershell
    Enable-ScheduledTask "Simutech PI push"
@@ -134,13 +136,10 @@ on from the checkpoint only, catching up any downtime; nothing earlier is ever s
    Get-Content C:\Nergica\Simutech\logs\simutech_$(Get-Date -Format yyyy-MM).log -Tail 30 -Wait
    ```
 
-   A good run ends with one line per Logger, `N values written, last second …`, then
-   `==== … end, exit 0`. The first run also catches up the time since the PC's last run.
-
-Without the PC's folders the server simply starts fresh: each Logger begins at midnight UTC
-three days back (`pi_start_days`), re-writing identical values where the PC already did, and band
-RMS settles during the first `band_window_seconds` (10 s). That first run is longer (about
-15–20 min per day of data); if it reaches the task's 1-hour limit, the next run carries on.
+   The first run condenses today's Raw files (a few minutes) and writes **0 values**: it only
+   records its start (`N values written, last second <start time>`), then `==== … end, exit 0`.
+   Values appear from the next runs on, about 5 to 17 minutes behind real time. Band RMS
+   settles within its first `band_window_seconds` (10 s).
 
 ## 5. Checking it works
 

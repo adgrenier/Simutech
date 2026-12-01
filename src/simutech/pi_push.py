@@ -11,10 +11,12 @@ Summary row and so no PI event; a NaN statistic (std of one sample) is skipped t
 
 Forward only: `<output_folder>/<Logger>/pi_checkpoint.json` holds the last UTC second pushed,
 and each run goes on from there (catching up any downtime). A Logger without that checkpoint
-starts at midnight UTC `pi_start_days` days before the run, or at the fixed `pi_start` (naive
-UTC) if `pi_start_days` is not set; nothing earlier is ever sent. Each run re-sends the
-`REPUSH_SECONDS` before the checkpoint, because a second split across two Raw files is
-rewritten by the later file. Values are written with Replace, so re-sending is safe.
+starts `pi_start_days` days before its first run (0: only values from that run on), or at the
+fixed `pi_start` (naive UTC) if `pi_start_days` is not set; the first real run records that
+start in the checkpoint at once, and nothing earlier is ever sent. Each run re-sends the
+`REPUSH_SECONDS` before the checkpoint, because the second at a Raw file boundary is
+rewritten by the later file; values are written with Replace, so re-sending is safe. The
+window is kept short because every re-sent value is an out-of-order edit in the PI archive.
 
 Run (condenses each Logger from the day it resumes at, then pushes):
 
@@ -40,7 +42,7 @@ import pandas as pd
 from .condense import condense
 
 CHECKPOINT = "pi_checkpoint.json"
-REPUSH_SECONDS = 600
+REPUSH_SECONDS = 5
 CHUNK = 50_000  # values per UpdateValues call
 EPOCH_TICKS = 621_355_968_000_000_000  # .NET ticks at 1970-01-01
 AFSDK_DLL = Path(os.environ.get("PIHOME", r"C:\Program Files (x86)\PIPC"),
@@ -79,8 +81,7 @@ def events(summary: pd.DataFrame, tags: dict, since: pd.Timestamp) -> pd.DataFra
 
 def resume(config: dict, logger: str, now: pd.Timestamp | None = None) -> tuple:
     """(last second pushed or None, first second to send) for the Logger: from its PI
-    checkpoint, else midnight UTC `pi_start_days` days before `now` (default: now), else
-    `pi_start`."""
+    checkpoint, else `pi_start_days` days before `now` (default: now), else `pi_start`."""
     try:
         ckpt = Path(config["output_folder"]) / logger / CHECKPOINT
         last = pd.Timestamp(json.loads(ckpt.read_text(encoding="utf-8"))["last_pushed_utc"])
@@ -89,7 +90,7 @@ def resume(config: dict, logger: str, now: pd.Timestamp | None = None) -> tuple:
         pass
     if config.get("pi_start_days") is not None:
         now = pd.Timestamp.now("UTC").tz_localize(None) if now is None else now
-        return None, (now - pd.Timedelta(days=config["pi_start_days"])).floor("D")
+        return None, (now - pd.Timedelta(days=config["pi_start_days"])).floor("s")
     return None, pd.Timestamp(config["pi_start"])
 
 
@@ -102,6 +103,11 @@ def push(config: dict, logger: str, write=None, progress=None, now: pd.Timestamp
     ckpt = out_dir / CHECKPOINT
     tags = tag_map(config, logger)
     last, since = resume(config, logger, now)
+    if last is None and write is not None:
+        # first real run: fix the start now, or a start of "now" would move with every run
+        # while the data (minutes behind) never catches up with it
+        last = since
+        _save_checkpoint(ckpt, last)
     per_tag: dict[str, int] = {}
     for path in sorted(out_dir.glob(f"{logger}_????-??-??.parquet")):
         if path.stem[-10:] < str(since.date()):
@@ -117,12 +123,17 @@ def push(config: dict, logger: str, write=None, progress=None, now: pd.Timestamp
             continue
         for i in range(0, len(ev), CHUNK):
             write(ev.iloc[i:i + CHUNK])
-        tmp = ckpt.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"last_pushed_utc": str(last)}), encoding="utf-8")
-        tmp.replace(ckpt)
+        _save_checkpoint(ckpt, last)
         if progress:
             progress(f"{path.name}: {len(ev)} values sent")
     return {"events": sum(per_tag.values()), "last": last, "per_tag": per_tag}
+
+
+def _save_checkpoint(path: Path, last: pd.Timestamp) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"last_pushed_utc": str(last)}), encoding="utf-8")
+    tmp.replace(path)
 
 
 class PIWriter:
